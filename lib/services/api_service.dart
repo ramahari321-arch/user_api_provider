@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/post.dart';
 import '../models/user.dart';
 import 'platform_error_stub.dart'
     if (dart.library.io) 'platform_error_io.dart';
@@ -67,6 +68,14 @@ class ApiService {
   Future<User> getUserById(int id) async {
     final data = await _getJson('/users/$id') as Map<String, dynamic>;
     return User.fromJson(data);
+  }
+
+  /// Mengambil daftar semua post dari endpoint `/posts`.
+  Future<List<Post>> getPosts() async {
+    final data = await _getJson('/posts') as List<dynamic>;
+    return data
+        .map((json) => Post.fromJson(json as Map<String, dynamic>))
+        .toList();
   }
 
   /// Logging request yang aman.

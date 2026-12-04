@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models/user.dart';
 import '../providers/user_provider.dart';
 import '../widgets/user_card.dart';
+import 'post_list_screen.dart';
+import 'user_detail_screen.dart';
 
 /// Halaman untuk menampilkan daftar user dari API.
 ///
-/// Halaman ini menggunakan [Consumer] untuk mengakses state
-/// dari [UserProvider] dan menampilkan data secara reaktif.
+/// Halaman ini menggunakan [context.select] agar hanya widget yang
+/// bergantung pada state tertentu yang melakukan rebuild, dilengkapi
+/// fitur pencarian real-time, navigasi ke detail user & posts, serta caching.
 class UserListScreen extends StatefulWidget {
   const UserListScreen({super.key});
 
@@ -17,13 +19,21 @@ class UserListScreen extends StatefulWidget {
 }
 
 class _UserListScreenState extends State<UserListScreen> {
+  final TextEditingController _searchController = TextEditingController();
+
   @override
   void initState() {
     super.initState();
-    // Muat data setelah frame pertama
+    // Muat data setelah frame pertama (akan menggunakan cache bila sudah dimuat)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<UserProvider>().fetchUsers();
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -35,131 +45,238 @@ class _UserListScreenState extends State<UserListScreen> {
         foregroundColor: Colors.white,
         actions: [
           IconButton(
+            icon: const Icon(Icons.article_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const PostListScreen(),
+                ),
+              );
+            },
+            tooltip: 'Daftar Postingan',
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () {
-              context.read<UserProvider>().refresh();
+              context.read<UserProvider>().fetchUsers(forceRefresh: true);
             },
-            tooltip: 'Muat ulang',
+            tooltip: 'Force Refresh',
           ),
         ],
       ),
-      body: Consumer<UserProvider>(
-        builder: (context, provider, child) {
-          // Loading state
-          if (provider.isLoading) {
-            return const Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 16),
-                  Text('Memuat data...'),
-                ],
-              ),
-            );
-          }
-
-          // Error state
-          if (provider.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      size: 64,
-                      color: Colors.red,
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Terjadi Kesalahan',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      provider.errorMessage!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.grey),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        context.read<UserProvider>().fetchUsers();
-                      },
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Coba Lagi'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          // Empty state
-          if (provider.isEmpty) {
-            return const Center(
-              child: Text('Tidak ada data pengguna'),
-            );
-          }
-
-          // Success state
-          return RefreshIndicator(
-            onRefresh: () async {
-              await context.read<UserProvider>().refresh();
-            },
-            child: ListView.builder(
-              itemCount: provider.users.length,
-              itemBuilder: (context, index) {
-                final user = provider.users[index];
-                return UserCard(
-                  user: user,
-                  onTap: () => _showUserDetail(user),
-                );
-              },
-            ),
-          );
-        },
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: _SearchField(controller: _searchController),
+          ),
+          const _CacheStatusBar(),
+          const Expanded(
+            child: _UserListContent(),
+          ),
+        ],
       ),
     );
   }
+}
 
-  void _showUserDetail(User user) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(24.0),
+class _SearchField extends StatelessWidget {
+  final TextEditingController controller;
+
+  const _SearchField({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasQuery = context.select(
+      (UserProvider p) => p.searchQuery.isNotEmpty,
+    );
+
+    return TextField(
+      controller: controller,
+      onChanged: (value) {
+        context.read<UserProvider>().setSearchQuery(value);
+      },
+      decoration: InputDecoration(
+        hintText: 'Cari berdasarkan nama atau email...',
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: hasQuery
+            ? IconButton(
+                icon: const Icon(Icons.clear),
+                tooltip: 'Hapus pencarian',
+                onPressed: () {
+                  controller.clear();
+                  context.read<UserProvider>().setSearchQuery('');
+                },
+              )
+            : null,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 12,
+        ),
+      ),
+    );
+  }
+}
+
+class _CacheStatusBar extends StatelessWidget {
+  const _CacheStatusBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDataLoaded = context.select((UserProvider p) => p.isDataLoaded);
+    final isLoading = context.select((UserProvider p) => p.isLoading);
+    final fetchCount = context.select((UserProvider p) => p.fetchCount);
+    final visibleCount = context.select((UserProvider p) => p.users.length);
+    final totalCount = context.select((UserProvider p) => p.totalUsersCount);
+
+    final statusText = isDataLoaded
+        ? 'Cache aktif ($visibleCount/$totalCount user • Fetch #$fetchCount)'
+        : 'Belum ada data di cache';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Row(
+        children: [
+          Icon(
+            isDataLoaded ? Icons.cached : Icons.cloud_off_outlined,
+            size: 16,
+            color: isDataLoaded ? Colors.deepPurple : Colors.grey,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              statusText,
+              style: TextStyle(
+                fontSize: 12,
+                color: isDataLoaded ? Colors.deepPurple : Colors.grey,
+                fontWeight: FontWeight.w500,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: isLoading
+                ? null
+                : () {
+                    context.read<UserProvider>().fetchUsers(forceRefresh: true);
+                  },
+            icon: const Icon(Icons.sync, size: 16),
+            label: const Text('Force Refresh'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UserListContent extends StatelessWidget {
+  const _UserListContent();
+
+  @override
+  Widget build(BuildContext context) {
+    // Loading state via context.select (Latihan 3)
+    final isLoading = context.select((UserProvider p) => p.isLoading);
+    if (isLoading) {
+      return const Center(
         child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              user.name,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text('Username: ${user.username}'),
-            Text('Email: ${user.email}'),
-            Text('Telepon: ${user.phone}'),
-            Text('Website: ${user.website}'),
-            Text('Perusahaan: ${user.company.name}'),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Tutup'),
-              ),
-            ),
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Memuat data...'),
           ],
         ),
+      );
+    }
+
+    // Error state via context.select
+    final errorMessage = context.select((UserProvider p) => p.errorMessage);
+    if (errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(
+                Icons.error_outline,
+                size: 64,
+                color: Colors.red,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Terjadi Kesalahan',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                errorMessage,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                onPressed: () {
+                  context.read<UserProvider>().fetchUsers(forceRefresh: true);
+                },
+                icon: const Icon(Icons.refresh),
+                label: const Text('Coba Lagi'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Users state via context.select (Latihan 3)
+    final users = context.select((UserProvider p) => p.users);
+    final searchQuery = context.select((UserProvider p) => p.searchQuery);
+
+    if (users.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Text(
+            searchQuery.trim().isNotEmpty
+                ? 'Pengguna dengan kata kunci "$searchQuery" tidak ditemukan'
+                : 'Tidak ada data pengguna',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => context.read<UserProvider>().refresh(),
+      child: ListView.builder(
+        itemCount: users.length,
+        itemBuilder: (context, index) {
+          final user = users[index];
+          return UserCard(
+            user: user,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => UserDetailScreen(user: user),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }

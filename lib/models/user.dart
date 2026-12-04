@@ -12,6 +12,7 @@ class User {
   final String name;
   final String username;
   final String email;
+  final Address? address;
   final String phone;
   final String website;
   final Company company;
@@ -21,6 +22,7 @@ class User {
     required this.name,
     required this.username,
     required this.email,
+    this.address,
     required this.phone,
     required this.website,
     required this.company,
@@ -34,6 +36,48 @@ class User {
 
   /// Inisial nama untuk avatar.
   String get initial => name.isNotEmpty ? name[0].toUpperCase() : '?';
+}
+
+/// Model untuk alamat user.
+@JsonSerializable(explicitToJson: true)
+class Address {
+  final String street;
+  final String suite;
+  final String city;
+  final String zipcode;
+  final Geo geo;
+
+  Address({
+    required this.street,
+    required this.suite,
+    required this.city,
+    required this.zipcode,
+    required this.geo,
+  });
+
+  factory Address.fromJson(Map<String, dynamic> json) =>
+      _$AddressFromJson(json);
+
+  Map<String, dynamic> toJson() => _$AddressToJson(this);
+
+  /// Alamat lengkap dalam satu baris.
+  String get fullAddress => '$street, $suite, $city $zipcode';
+}
+
+/// Model untuk koordinat geografis user.
+@JsonSerializable()
+class Geo {
+  final String lat;
+  final String lng;
+
+  Geo({
+    required this.lat,
+    required this.lng,
+  });
+
+  factory Geo.fromJson(Map<String, dynamic> json) => _$GeoFromJson(json);
+
+  Map<String, dynamic> toJson() => _$GeoToJson(this);
 }
 
 /// Model untuk company.
